@@ -2,7 +2,10 @@ import { env } from "@/lib/env";
 import type {
   AnalyticsRecommendations,
   AnswerEvaluation,
+  AtsReport,
+  AtsResumeUploadResponse,
   AuthTokensResponse,
+  CandidateProfile,
   CodeReviewFeedback,
   CodingLanguage,
   CodingProblem,
@@ -16,6 +19,7 @@ import type {
   PaginatedResponse,
   PerformanceAnalytics,
   QuestionItem,
+  ResumeHistoryItem,
   ResumeReport,
   ResumeUploadResult,
   RunCodeResult,
@@ -278,4 +282,71 @@ export const api = {
     request<PerformanceAnalytics>("/api/analytics/performance", undefined, token),
   getAnalyticsRecommendations: (token?: string) =>
     request<AnalyticsRecommendations>("/api/analytics/recommendations", undefined, token),
+
+  // Public & Authenticated ATS Workflow
+  uploadResumeWithProgress: (
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<AtsResumeUploadResponse> => {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `${env.apiUrl}/api/resumes/upload`);
+      const token = getStoredToken();
+      if (token) {
+        xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      }
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && onProgress) {
+          onProgress(Math.round((evt.loaded / evt.total) * 100));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve(data as AtsResumeUploadResponse);
+          } else {
+            reject(new Error(data?.error?.message ?? `Upload failed (${xhr.status})`));
+          }
+        } catch {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error("Network error during upload"));
+      const formData = new FormData();
+      formData.append("file", file);
+      xhr.send(formData);
+    });
+  },
+  analyzeGeneralAts: (resume_id: string, sessionToken?: string | null) =>
+    request<AtsReport>("/api/ats/analyze/general", {
+      method: "POST",
+      headers: sessionToken ? { "x-session-token": sessionToken } : undefined,
+      body: JSON.stringify({ resume_id }),
+    }),
+  analyzeJobSpecificAts: (
+    payload: { resume_id: string; title?: string; company?: string; job_description: string },
+    sessionToken?: string | null
+  ) =>
+    request<AtsReport>("/api/ats/analyze/job-specific", {
+      method: "POST",
+      headers: sessionToken ? { "x-session-token": sessionToken } : undefined,
+      body: JSON.stringify(payload),
+    }),
+  getAtsReport: (id: string, sessionToken?: string | null) =>
+    request<AtsReport>(`/api/ats/report/${id}`, {
+      headers: sessionToken ? { "x-session-token": sessionToken } : undefined,
+    }),
+  claimTemporaryResume: (session_token: string) =>
+    request<{
+      claimed: boolean;
+      resume_id: string;
+      ats_report_id?: string | null;
+      profile: CandidateProfile;
+    }>("/api/resumes/claim", {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
+  getCandidateProfile: () => request<CandidateProfile>("/api/users/profile"),
+  getResumeHistory: () => request<ResumeHistoryItem[]>("/api/resumes/history"),
 };

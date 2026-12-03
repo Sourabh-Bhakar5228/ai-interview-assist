@@ -6,7 +6,7 @@ use crate::{
     ai::{
         evaluators::{AnswerEvaluator, CodeReviewer},
         gemini::{
-            AnalyticsAdvisor, GeminiClient, LearningPlanGenerator, MockInterviewer,
+            AnalyticsAdvisor, AtsAiEngine, GeminiClient, LearningPlanGenerator, MockInterviewer,
             QuestionGenerator, ResumeAnalyzer,
         },
     },
@@ -17,14 +17,15 @@ use crate::{
     interview::websocket::SignalingHub,
     middleware::rate_limit::RateLimiter,
     repositories::{
-        AnalyticsRepository, AnswerRepository, CodingRepository, InterviewRepository,
-        LearningRepository, MongoAnalyticsRepository, MongoAnswerRepository, MongoCodingRepository,
-        MongoInterviewRepository, MongoLearningRepository, MongoQuestionRepository,
-        MongoResumeRepository, MongoTokenRepository, MongoUserRepository, QuestionRepository,
-        ResumeRepository, TokenRepository, UserRepository,
+        AnalyticsRepository, AnswerRepository, AtsRepository, CodingRepository,
+        InterviewRepository, LearningRepository, MongoAnalyticsRepository, MongoAnswerRepository,
+        MongoAtsRepository, MongoCodingRepository, MongoInterviewRepository,
+        MongoLearningRepository, MongoQuestionRepository, MongoResumeRepository,
+        MongoTokenRepository, MongoUserRepository, QuestionRepository, ResumeRepository,
+        TokenRepository, UserRepository,
     },
     services::{
-        AnalyticsService, AnswerService, AuthService, CodingService, InterviewService,
+        AnalyticsService, AnswerService, AtsService, AuthService, CodingService, InterviewService,
         LearningService, QuestionService, ResumeService,
     },
 };
@@ -43,6 +44,7 @@ pub struct AppState {
     pub coding_service: Arc<CodingService>,
     pub interview_service: Arc<InterviewService>,
     pub resume_service: Arc<ResumeService>,
+    pub ats_service: Arc<AtsService>,
     pub analytics_service: Arc<AnalyticsService>,
     pub signaling_hub: SignalingHub,
     pub rate_limiter: Arc<RateLimiter>,
@@ -84,6 +86,9 @@ impl AppState {
 
         let resume_repo = MongoResumeRepository::new(&mongo.db);
         resume_repo.ensure_indexes().await?;
+
+        let ats_repo = MongoAtsRepository::new(&mongo.db);
+        ats_repo.ensure_indexes().await?;
 
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
@@ -130,13 +135,20 @@ impl AppState {
         ));
         let interview_service = Arc::new(InterviewService::new(
             Arc::new(interview_repo),
-            user_repo_arc,
+            Arc::clone(&user_repo_arc),
             answer_repo_arc,
             Arc::new(gemini.clone()),
         ));
         let resume_service = Arc::new(ResumeService::new(
             Arc::new(resume_repo),
             Arc::new(gemini.clone()),
+            PathBuf::from("private_uploads/resumes"),
+        ));
+        let ats_service = Arc::new(AtsService::new(
+            Arc::new(ats_repo),
+            user_repo_arc,
+            Arc::new(gemini.clone()),
+            Arc::clone(&settings_arc),
             PathBuf::from("private_uploads/resumes"),
         ));
         let analytics_repo = MongoAnalyticsRepository::new(&mongo.db);
@@ -159,11 +171,36 @@ impl AppState {
             coding_service,
             interview_service,
             resume_service,
+            ats_service,
             analytics_service,
             signaling_hub: SignalingHub::default(),
             rate_limiter,
             started_at: Utc::now(),
         })
+    }
+
+    /// Construct `AppState` with custom ATS & user dependencies (for ATS tests).
+    pub fn for_tests_with_ats(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        ats_repo: Arc<dyn AtsRepository>,
+        ats_ai: Arc<dyn AtsAiEngine>,
+        storage_dir: PathBuf,
+    ) -> Self {
+        let settings_arc = Arc::new(settings.clone());
+        let base = Self::for_tests(settings, Arc::clone(&users), tokens);
+        let ats_service = Arc::new(AtsService::new(
+            ats_repo,
+            users,
+            ats_ai,
+            settings_arc,
+            storage_dir,
+        ));
+        Self {
+            ats_service,
+            ..base
+        }
     }
 
     /// Construct `AppState` with custom analytics dependencies (for analytics tests).
@@ -507,6 +544,82 @@ impl AppState {
             std::env::temp_dir().join("interviewiq_test_resumes"),
         ));
 
+        struct NoopAtsRepo;
+        #[async_trait::async_trait]
+        impl AtsRepository for NoopAtsRepo {
+            async fn save_resume(&self, r: crate::models::AtsResume) -> AppResult<crate::models::AtsResume> {
+                Ok(r)
+            }
+            async fn find_resume_by_id(&self, _id: &str) -> AppResult<Option<crate::models::AtsResume>> {
+                Ok(None)
+            }
+            async fn update_resume(&self, r: crate::models::AtsResume) -> AppResult<crate::models::AtsResume> {
+                Ok(r)
+            }
+            async fn list_resumes_by_user(&self, _u: &mongodb::bson::oid::ObjectId) -> AppResult<Vec<crate::models::AtsResume>> {
+                Ok(vec![])
+            }
+            async fn delete_expired_temp_resumes(&self) -> AppResult<Vec<String>> {
+                Ok(vec![])
+            }
+            async fn save_session(&self, s: crate::models::ResumeAnalysisSession) -> AppResult<crate::models::ResumeAnalysisSession> {
+                Ok(s)
+            }
+            async fn find_session_by_hash(&self, _h: &str) -> AppResult<Option<crate::models::ResumeAnalysisSession>> {
+                Ok(None)
+            }
+            async fn update_session(&self, _s: crate::models::ResumeAnalysisSession) -> AppResult<()> {
+                Ok(())
+            }
+            async fn save_jd(&self, j: crate::models::AtsJobDescription) -> AppResult<crate::models::AtsJobDescription> {
+                Ok(j)
+            }
+            async fn claim_jd(&self, _j: &mongodb::bson::oid::ObjectId, _u: &mongodb::bson::oid::ObjectId) -> AppResult<()> {
+                Ok(())
+            }
+            async fn find_report_by_content_hash(&self, _r: &mongodb::bson::oid::ObjectId, _h: &str) -> AppResult<Option<crate::models::AtsReport>> {
+                Ok(None)
+            }
+            async fn save_report(&self, r: crate::models::AtsReport) -> AppResult<crate::models::AtsReport> {
+                Ok(r)
+            }
+            async fn find_report_by_id(&self, _id: &str) -> AppResult<Option<crate::models::AtsReport>> {
+                Ok(None)
+            }
+            async fn find_latest_report_by_resume(&self, _r: &mongodb::bson::oid::ObjectId) -> AppResult<Option<crate::models::AtsReport>> {
+                Ok(None)
+            }
+            async fn claim_report(&self, _r: &mongodb::bson::oid::ObjectId, _u: &mongodb::bson::oid::ObjectId) -> AppResult<()> {
+                Ok(())
+            }
+            async fn find_profile_by_user(&self, _u: &mongodb::bson::oid::ObjectId) -> AppResult<Option<crate::models::CandidateProfile>> {
+                Ok(None)
+            }
+            async fn upsert_profile(&self, p: crate::models::CandidateProfile) -> AppResult<crate::models::CandidateProfile> {
+                Ok(p)
+            }
+        }
+        struct NoopAtsAi;
+        #[async_trait::async_trait]
+        impl AtsAiEngine for NoopAtsAi {
+            async fn parse_structured_resume(&self, _t: &str) -> AppResult<crate::ai::gemini::StructuredResumeParsePayload> {
+                unimplemented!()
+            }
+            async fn analyze_general_ats(&self, _t: &str) -> AppResult<crate::ai::gemini::RawAtsAnalysisPayload> {
+                unimplemented!()
+            }
+            async fn analyze_job_specific_ats(&self, _t: &str, _j: &str) -> AppResult<crate::ai::gemini::RawAtsAnalysisPayload> {
+                unimplemented!()
+            }
+        }
+        let ats_service = Arc::new(AtsService::new(
+            Arc::new(NoopAtsRepo),
+            users,
+            Arc::new(NoopAtsAi),
+            Arc::clone(&settings_arc),
+            std::env::temp_dir().join("interviewiq_test_resumes"),
+        ));
+
         struct NoopAnalyticsRepo;
         #[async_trait::async_trait]
         impl AnalyticsRepository for NoopAnalyticsRepo {
@@ -551,6 +664,7 @@ impl AppState {
             coding_service,
             interview_service,
             resume_service,
+            ats_service,
             analytics_service,
             signaling_hub: SignalingHub::default(),
             rate_limiter,

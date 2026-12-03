@@ -297,3 +297,63 @@ export interface AnalyticsRecommendations {
   recommended_activities: string[];
   summary: string;
 }
+
+export interface AtsResumeUploadResponse {
+  resume_id: string;
+  session_token?: string | null;
+  original_filename: string;
+  file_type: "pdf" | "docx";
+  file_size_bytes: number;
+  candidate_name?: string | null;
+  candidate_email?: string | null;
+  candidate_phone?: string | null;
+  skills: string[];
+  experience: string[];
+  projects: { name: string; description: string; technologies: string[] }[];
+  education: string[];
+  extracted_text_preview: string;
+  expires_at?: string | null;
+  created_at: string;
+}
+
+export interface AtsReport {
+  id: string;
+  resume_id: string;
+  mode: "general" | "job_specific";
+  overall_score: number;
+  keyword_match_score: number;
+  skills_match_score: number;
+  experience_relevance_score: number;
+  formatting_score: number;
+  matched_keywords: string[];
+  missing_keywords: string[];
+  strengths: string[];
+  weaknesses: string[];
+  formatting_issues: string[];
+  recommendations: string[];
+  disclaimer: string;
+  model_used: string;
+  prompt_version: string;
+  deduplicated: boolean;
+  created_at: string;
+}
+
+export interface CandidateProfile {
+  user_id: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  experience: string[];
+  technical_skills: string[];
+  education: string[];
+  projects: { name: string; description: string; technologies: string[] }[];
+  target_job_role?: string | null;
+  latest_resume_id?: string | null;
+  latest_ats_report_id?: string | null;
+  updated_at: string;
+}
+
+export interface ResumeHistoryItem {
+  resume: AtsResumeUploadResponse;
+  latest_report?: AtsReport | null;
+}

@@ -1,5 +1,17 @@
 "use client";
 
+import {
+  BarChart3,
+  BookOpen,
+  Code2,
+  FileSearch,
+  LayoutDashboard,
+  MessageSquareCheck,
+  Mic,
+  Route,
+  Settings,
+  Video,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
@@ -11,16 +23,16 @@ import { useAppStore } from "@/stores/useAppStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 
 const navItems = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/learning", label: "Learning Roadmap" },
-  { href: "/questions", label: "Question Bank" },
-  { href: "/evaluator", label: "Answer Evaluator" },
-  { href: "/coding", label: "Coding Interview" },
-  { href: "/mock-interview", label: "Mock Interview" },
-  { href: "/interview", label: "Voice/Video Room" },
-  { href: "/resume", label: "Resume Analyzer" },
-  { href: "/analytics", label: "Analytics" },
-  { href: "/profile", label: "Profile & Settings" },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/learning", label: "Learning Roadmap", icon: Route },
+  { href: "/questions", label: "Question Bank", icon: BookOpen },
+  { href: "/evaluator", label: "Answer Evaluator", icon: MessageSquareCheck },
+  { href: "/coding", label: "Coding Interview", icon: Code2 },
+  { href: "/mock-interview", label: "Mock Interview", icon: Mic },
+  { href: "/interview", label: "Voice/Video Room", icon: Video },
+  { href: "/resume", label: "Resume Analyzer", icon: FileSearch },
+  { href: "/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/profile", label: "Profile & Settings", icon: Settings },
 ];
 
 function DashboardSidebar({
@@ -35,19 +47,21 @@ function DashboardSidebar({
   return (
     <aside className={`${mobileOpen ? "block" : "hidden"} w-60 shrink-0 space-y-1 md:block`}>
       {navItems.map((item) => {
+        const Icon = item.icon;
         const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
         return (
           <Link
             key={item.href}
             href={item.href}
             onClick={onNavigate}
-            className={`block rounded-lg px-3 py-2 text-sm font-medium transition ${
+            className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
               active
-                ? "bg-indigo-600 text-white"
+                ? "bg-indigo-600 text-white shadow-sm shadow-indigo-500/20"
                 : "text-slate-400 hover:bg-slate-900/60 hover:text-white"
             }`}
           >
-            {item.label}
+            <Icon className="h-4 w-4 shrink-0" />
+            <span>{item.label}</span>
           </Link>
         );
       })}

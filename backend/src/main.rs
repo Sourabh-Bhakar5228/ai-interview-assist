@@ -18,6 +18,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let state = AppState::init(settings).await?;
+
+    // Periodic cleanup of expired temporary resume uploads
+    let cleanup_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+        loop {
+            interval.tick().await;
+            if let Ok(removed) = cleanup_state.ats_service.cleanup_expired_temp_files().await {
+                if removed > 0 {
+                    tracing::info!(removed, "Cleaned up expired temporary resume files");
+                }
+            }
+        }
+    });
+
     let app = build_app(state);
 
     let listener = TcpListener::bind(&bind_addr).await?;
