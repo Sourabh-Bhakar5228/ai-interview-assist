@@ -1,11 +1,14 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
 
 use crate::{
     ai::{
         evaluators::{AnswerEvaluator, CodeReviewer},
-        gemini::{GeminiClient, LearningPlanGenerator, MockInterviewer, QuestionGenerator},
+        gemini::{
+            AnalyticsAdvisor, GeminiClient, LearningPlanGenerator, MockInterviewer,
+            QuestionGenerator, ResumeAnalyzer,
+        },
     },
     coding::{CodeSandbox, DockerSandbox},
     config::Settings,
@@ -14,14 +17,15 @@ use crate::{
     interview::websocket::SignalingHub,
     middleware::rate_limit::RateLimiter,
     repositories::{
-        AnswerRepository, CodingRepository, InterviewRepository, LearningRepository,
-        MongoAnswerRepository, MongoCodingRepository, MongoInterviewRepository,
-        MongoLearningRepository, MongoQuestionRepository, MongoTokenRepository,
-        MongoUserRepository, QuestionRepository, TokenRepository, UserRepository,
+        AnalyticsRepository, AnswerRepository, CodingRepository, InterviewRepository,
+        LearningRepository, MongoAnalyticsRepository, MongoAnswerRepository, MongoCodingRepository,
+        MongoInterviewRepository, MongoLearningRepository, MongoQuestionRepository,
+        MongoResumeRepository, MongoTokenRepository, MongoUserRepository, QuestionRepository,
+        ResumeRepository, TokenRepository, UserRepository,
     },
     services::{
-        AnswerService, AuthService, CodingService, InterviewService, LearningService,
-        QuestionService,
+        AnalyticsService, AnswerService, AuthService, CodingService, InterviewService,
+        LearningService, QuestionService, ResumeService,
     },
 };
 
@@ -38,6 +42,8 @@ pub struct AppState {
     pub learning_service: Arc<LearningService>,
     pub coding_service: Arc<CodingService>,
     pub interview_service: Arc<InterviewService>,
+    pub resume_service: Arc<ResumeService>,
+    pub analytics_service: Arc<AnalyticsService>,
     pub signaling_hub: SignalingHub,
     pub rate_limiter: Arc<RateLimiter>,
     pub started_at: DateTime<Utc>,
@@ -75,6 +81,9 @@ impl AppState {
 
         let interview_repo = MongoInterviewRepository::new(&mongo.db);
         interview_repo.ensure_indexes().await?;
+
+        let resume_repo = MongoResumeRepository::new(&mongo.db);
+        resume_repo.ensure_indexes().await?;
 
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
@@ -123,6 +132,16 @@ impl AppState {
             Arc::new(interview_repo),
             user_repo_arc,
             answer_repo_arc,
+            Arc::new(gemini.clone()),
+        ));
+        let resume_service = Arc::new(ResumeService::new(
+            Arc::new(resume_repo),
+            Arc::new(gemini.clone()),
+            PathBuf::from("private_uploads/resumes"),
+        ));
+        let analytics_repo = MongoAnalyticsRepository::new(&mongo.db);
+        let analytics_service = Arc::new(AnalyticsService::new(
+            Arc::new(analytics_repo),
             Arc::new(gemini),
         ));
 
@@ -139,10 +158,49 @@ impl AppState {
             learning_service,
             coding_service,
             interview_service,
+            resume_service,
+            analytics_service,
             signaling_hub: SignalingHub::default(),
             rate_limiter,
             started_at: Utc::now(),
         })
+    }
+
+    /// Construct `AppState` with custom analytics dependencies (for analytics tests).
+    pub fn for_tests_with_analytics(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        analytics_repo: Arc<dyn AnalyticsRepository>,
+        advisor: Arc<dyn AnalyticsAdvisor>,
+    ) -> Self {
+        let base = Self::for_tests(settings, users, tokens);
+        let analytics_service = Arc::new(AnalyticsService::new(analytics_repo, advisor));
+        Self {
+            analytics_service,
+            ..base
+        }
+    }
+
+    /// Construct `AppState` with custom resume/JD dependencies (for resume tests).
+    pub fn for_tests_with_resumes(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        resume_repo: Arc<dyn ResumeRepository>,
+        resume_analyzer: Arc<dyn ResumeAnalyzer>,
+        storage_dir: PathBuf,
+    ) -> Self {
+        let base = Self::for_tests(settings, users, tokens);
+        let resume_service = Arc::new(ResumeService::new(
+            resume_repo,
+            resume_analyzer,
+            storage_dir,
+        ));
+        Self {
+            resume_service,
+            ..base
+        }
     }
 
     /// Construct `AppState` with custom mock interview dependencies (for interview tests).
@@ -359,6 +417,126 @@ impl AppState {
             Arc::new(NoopMockInterviewer),
         ));
 
+        struct NoopResumeRepo;
+        #[async_trait::async_trait]
+        impl ResumeRepository for NoopResumeRepo {
+            async fn save_resume(
+                &self,
+                r: crate::models::ResumeDocument,
+            ) -> AppResult<crate::models::ResumeDocument> {
+                Ok(r)
+            }
+            async fn find_resume_by_id(
+                &self,
+                _id: &str,
+            ) -> AppResult<Option<crate::models::ResumeDocument>> {
+                Ok(None)
+            }
+            async fn find_latest_resume_by_user(
+                &self,
+                _u: &str,
+            ) -> AppResult<Option<crate::models::ResumeDocument>> {
+                Ok(None)
+            }
+            async fn update_resume(
+                &self,
+                r: crate::models::ResumeDocument,
+            ) -> AppResult<crate::models::ResumeDocument> {
+                Ok(r)
+            }
+            async fn save_jd(
+                &self,
+                j: crate::models::JobDescriptionAnalysis,
+            ) -> AppResult<crate::models::JobDescriptionAnalysis> {
+                Ok(j)
+            }
+            async fn find_jd_by_id(
+                &self,
+                _id: &str,
+            ) -> AppResult<Option<crate::models::JobDescriptionAnalysis>> {
+                Ok(None)
+            }
+            async fn find_latest_jd_by_user(
+                &self,
+                _u: &str,
+            ) -> AppResult<Option<crate::models::JobDescriptionAnalysis>> {
+                Ok(None)
+            }
+            async fn save_report(
+                &self,
+                r: crate::models::ResumeReport,
+            ) -> AppResult<crate::models::ResumeReport> {
+                Ok(r)
+            }
+            async fn find_latest_report_by_user(
+                &self,
+                _u: &str,
+            ) -> AppResult<Option<crate::models::ResumeReport>> {
+                Ok(None)
+            }
+        }
+        struct NoopResumeAnalyzer;
+        #[async_trait::async_trait]
+        impl ResumeAnalyzer for NoopResumeAnalyzer {
+            async fn parse_resume(
+                &self,
+                _t: &str,
+            ) -> AppResult<crate::ai::gemini::ParsedResumePayload> {
+                unimplemented!()
+            }
+            async fn parse_jd(
+                &self,
+                _ti: &str,
+                _c: Option<&str>,
+                _r: &str,
+            ) -> AppResult<crate::ai::gemini::ParsedJdPayload> {
+                unimplemented!()
+            }
+            async fn compare_and_generate_report(
+                &self,
+                _r: &str,
+                _j: Option<&str>,
+                _f: Option<&str>,
+            ) -> AppResult<crate::ai::gemini::ResumeComparisonPayload> {
+                unimplemented!()
+            }
+        }
+        let resume_service = Arc::new(ResumeService::new(
+            Arc::new(NoopResumeRepo),
+            Arc::new(NoopResumeAnalyzer),
+            std::env::temp_dir().join("interviewiq_test_resumes"),
+        ));
+
+        struct NoopAnalyticsRepo;
+        #[async_trait::async_trait]
+        impl AnalyticsRepository for NoopAnalyticsRepo {
+            async fn aggregate_user_metrics(
+                &self,
+                _u: &str,
+            ) -> AppResult<crate::repositories::AggregatedUserMetrics> {
+                unimplemented!()
+            }
+        }
+        struct NoopAdvisor;
+        #[async_trait::async_trait]
+        impl AnalyticsAdvisor for NoopAdvisor {
+            async fn generate_recommendations(
+                &self,
+                _s: &str,
+                _c: f64,
+                _m: f64,
+                _l: u32,
+            ) -> AppResult<crate::ai::gemini::AnalyticsAdvicePayload> {
+                Err(crate::errors::AppError::Config(
+                    "Advisor not configured".to_string(),
+                ))
+            }
+        }
+        let analytics_service = Arc::new(AnalyticsService::new(
+            Arc::new(NoopAnalyticsRepo),
+            Arc::new(NoopAdvisor),
+        ));
+
         let rate_limiter = Arc::new(RateLimiter::new(None));
 
         Self {
@@ -372,6 +550,8 @@ impl AppState {
             learning_service,
             coding_service,
             interview_service,
+            resume_service,
+            analytics_service,
             signaling_hub: SignalingHub::default(),
             rate_limiter,
             started_at: Utc::now(),

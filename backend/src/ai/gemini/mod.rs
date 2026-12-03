@@ -1,14 +1,23 @@
+pub mod client;
+pub mod types;
+
+pub use client::AtsAiEngine;
+pub use types::{
+    RawAtsAnalysisPayload, StructuredResumeParsePayload, ATS_PROMPT_VERSION,
+};
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     ai::prompts::{
-        build_answer_evaluation_prompt, build_learning_plan_prompt,
-        build_mock_interview_opening_prompt, build_mock_interview_report_prompt,
-        build_mock_interview_turn_prompt,
+        build_analytics_recommendations_prompt, build_answer_evaluation_prompt,
+        build_jd_parse_prompt, build_learning_plan_prompt, build_mock_interview_opening_prompt,
+        build_mock_interview_report_prompt, build_mock_interview_turn_prompt,
+        build_resume_comparison_prompt, build_resume_parse_prompt,
     },
     errors::{AppError, AppResult},
-    models::{Difficulty, InterviewReport, LearningLevel, StudyTaskType},
+    models::{Difficulty, InterviewReport, LearningLevel, ParsedProject, StudyTaskType},
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -364,6 +373,145 @@ impl MockInterviewer for GeminiClient {
             weaknesses: parsed.weaknesses,
             recommended_revision_topics: parsed.recommended_revision_topics,
             summary: parsed.summary,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ParsedResumePayload {
+    #[serde(default)]
+    pub parsed_skills: Vec<String>,
+    #[serde(default)]
+    pub parsed_experience: Vec<String>,
+    #[serde(default)]
+    pub parsed_projects: Vec<ParsedProject>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ParsedJdPayload {
+    #[serde(default)]
+    pub required_skills: Vec<String>,
+    #[serde(default)]
+    pub preferred_skills: Vec<String>,
+    #[serde(default)]
+    pub key_responsibilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ResumeComparisonPayload {
+    pub match_score: f64,
+    #[serde(default)]
+    pub resume_strengths: Vec<String>,
+    #[serde(default)]
+    pub missing_skills: Vec<String>,
+    #[serde(default)]
+    pub skill_gaps: Vec<String>,
+    #[serde(default)]
+    pub experience_questions: Vec<String>,
+    #[serde(default)]
+    pub project_questions: Vec<String>,
+    #[serde(default)]
+    pub technical_questions: Vec<String>,
+    #[serde(default)]
+    pub hr_questions: Vec<String>,
+    #[serde(default)]
+    pub preparation_roadmap: Vec<String>,
+}
+
+#[async_trait]
+pub trait ResumeAnalyzer: Send + Sync {
+    async fn parse_resume(&self, resume_text: &str) -> AppResult<ParsedResumePayload>;
+    async fn parse_jd(
+        &self,
+        title: &str,
+        company: Option<&str>,
+        raw_text: &str,
+    ) -> AppResult<ParsedJdPayload>;
+    async fn compare_and_generate_report(
+        &self,
+        resume_text: &str,
+        jd_text: Option<&str>,
+        focus: Option<&str>,
+    ) -> AppResult<ResumeComparisonPayload>;
+}
+
+#[async_trait]
+impl ResumeAnalyzer for GeminiClient {
+    async fn parse_resume(&self, resume_text: &str) -> AppResult<ParsedResumePayload> {
+        let prompt = build_resume_parse_prompt(resume_text);
+        let raw = self.generate_text(&prompt).await?;
+        let cleaned = strip_json_fences(&raw);
+        serde_json::from_str::<ParsedResumePayload>(cleaned).map_err(|e| {
+            AppError::ExternalService(format!("Failed to parse Gemini resume JSON: {e}"))
+        })
+    }
+
+    async fn parse_jd(
+        &self,
+        title: &str,
+        company: Option<&str>,
+        raw_text: &str,
+    ) -> AppResult<ParsedJdPayload> {
+        let prompt = build_jd_parse_prompt(title, company, raw_text);
+        let raw = self.generate_text(&prompt).await?;
+        let cleaned = strip_json_fences(&raw);
+        serde_json::from_str::<ParsedJdPayload>(cleaned).map_err(|e| {
+            AppError::ExternalService(format!("Failed to parse Gemini JD JSON: {e}"))
+        })
+    }
+
+    async fn compare_and_generate_report(
+        &self,
+        resume_text: &str,
+        jd_text: Option<&str>,
+        focus: Option<&str>,
+    ) -> AppResult<ResumeComparisonPayload> {
+        let prompt = build_resume_comparison_prompt(resume_text, jd_text, focus);
+        let raw = self.generate_text(&prompt).await?;
+        let cleaned = strip_json_fences(&raw);
+        serde_json::from_str::<ResumeComparisonPayload>(cleaned).map_err(|e| {
+            AppError::ExternalService(format!("Failed to parse Gemini resume report JSON: {e}"))
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AnalyticsAdvicePayload {
+    #[serde(default)]
+    pub recommended_activities: Vec<String>,
+    pub summary: String,
+}
+
+#[async_trait]
+pub trait AnalyticsAdvisor: Send + Sync {
+    async fn generate_recommendations(
+        &self,
+        skills_summary: &str,
+        coding_accuracy: f64,
+        mock_interview_score: f64,
+        learning_streak: u32,
+    ) -> AppResult<AnalyticsAdvicePayload>;
+}
+
+#[async_trait]
+impl AnalyticsAdvisor for GeminiClient {
+    async fn generate_recommendations(
+        &self,
+        skills_summary: &str,
+        coding_accuracy: f64,
+        mock_interview_score: f64,
+        learning_streak: u32,
+    ) -> AppResult<AnalyticsAdvicePayload> {
+        let prompt = build_analytics_recommendations_prompt(
+            skills_summary,
+            coding_accuracy,
+            mock_interview_score,
+            learning_streak,
+        );
+        let raw = self.generate_text(&prompt).await?;
+        let cleaned = strip_json_fences(&raw);
+        serde_json::from_str::<AnalyticsAdvicePayload>(cleaned).map_err(|e| {
+            AppError::ExternalService(format!("Failed to parse Gemini analytics advice: {e}"))
         })
     }
 }

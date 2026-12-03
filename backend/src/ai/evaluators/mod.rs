@@ -1,3 +1,5 @@
+pub mod ats_evaluator;
+
 use async_trait::async_trait;
 use serde::Deserialize;
 

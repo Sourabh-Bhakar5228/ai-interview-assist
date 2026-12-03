@@ -4,9 +4,23 @@ use serde_json::{json, Value};
 use crate::{
     errors::AppResult,
     middleware::auth::{AuthUser, RequireAdmin},
-    schemas::user::{UpdateProfileRequest, UserResponse},
+    schemas::{
+        ats::CandidateProfileResponse,
+        user::{UpdateProfileRequest, UserResponse},
+    },
     state::AppState,
 };
+
+pub async fn get_profile(
+    State(state): State<AppState>,
+    auth_user: AuthUser,
+) -> AppResult<Json<CandidateProfileResponse>> {
+    let profile = state
+        .ats_service
+        .get_candidate_profile(&auth_user.user_id)
+        .await?;
+    Ok(Json(profile))
+}
 
 pub async fn update_profile(
     State(state): State<AppState>,

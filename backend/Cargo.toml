@@ -5,7 +5,7 @@ edition = "2021"
 description = "InterviewIQ AI Interview Preparation Platform - Modular Monolith Rust Backend"
 
 [dependencies]
-axum = { version = "0.8", features = ["ws", "macros"] }
+axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
 axum-extra = { version = "0.10", features = ["cookie", "typed-header"] }
 tokio = { version = "1.43", features = ["full"] }
 tower = "0.5"
@@ -24,6 +24,7 @@ jsonwebtoken = "9"
 sha2 = "0.10"
 hex = "0.4"
 rand = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 async-trait = "0.1"
 
 dotenvy = "0.15"

@@ -24,5 +24,7 @@ frontend/dist/
 frontend/build/
 npm-debug.log*
 
-# Docker volumes
+# Docker volumes & private uploads
 data/
+private_uploads/
+backend/private_uploads/

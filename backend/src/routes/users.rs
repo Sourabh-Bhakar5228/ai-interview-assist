@@ -12,7 +12,7 @@ use crate::{
 
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
-        .route("/profile", patch(users::update_profile))
+        .route("/profile", get(users::get_profile).patch(users::update_profile))
         .route("/admin/ping", get(users::admin_ping))
         .route_layer(middleware::from_fn_with_state(state, require_auth))
 }

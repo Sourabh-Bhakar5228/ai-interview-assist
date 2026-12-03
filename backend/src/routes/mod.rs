@@ -1,5 +1,6 @@
 pub mod answers;
 pub mod analytics;
+pub mod ats;
 pub mod auth;
 pub mod coding;
 pub mod health;
@@ -24,9 +25,12 @@ pub fn create_router(state: AppState) -> Router<AppState> {
         .nest("/learning", learning::router(state.clone()))
         .nest("/coding", coding::router(state.clone()))
         .nest("/mock-interview", interviews::router(state.clone()))
-        .nest("/interviews", interviews::router(state))
-        .nest("/resumes", resumes::router())
-        .nest("/analytics", analytics::router());
+        .nest("/interviews", interviews::router(state.clone()))
+        .nest("/resume", resumes::resume_router(state.clone()))
+        .nest("/resumes", ats::resumes_public_and_protected_router(state.clone()))
+        .nest("/ats", ats::ats_router(state.clone()))
+        .nest("/jd", resumes::jd_router(state.clone()))
+        .nest("/analytics", analytics::router(state));
 
     Router::new()
         .merge(health::router())

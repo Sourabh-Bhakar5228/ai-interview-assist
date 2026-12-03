@@ -1,8 +1,11 @@
+pub mod analytics;
 pub mod answers;
+pub mod ats;
 pub mod auth;
 pub mod coding;
 pub mod health;
 pub mod interviews;
 pub mod learning;
 pub mod questions;
+pub mod resumes;
 pub mod users;

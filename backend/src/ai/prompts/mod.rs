@@ -262,3 +262,95 @@ Return ONLY valid JSON (no markdown fences):
 }}"#
     )
 }
+
+pub fn build_resume_parse_prompt(resume_text: &str) -> String {
+    format!(
+        r#"Extract structured skills, experience, and projects from this resume text.
+Resume:
+{resume_text}
+
+Return ONLY valid JSON (no markdown fences):
+{{
+  "parsed_skills": ["Skill 1", "Skill 2"],
+  "parsed_experience": ["Role / Company / Impact summary"],
+  "parsed_projects": [
+    {{
+      "name": "Project name",
+      "description": "Concise summary",
+      "technologies": ["Tech 1"]
+    }}
+  ]
+}}"#
+    )
+}
+
+pub fn build_jd_parse_prompt(title: &str, company: Option<&str>, raw_text: &str) -> String {
+    let company_str = company.unwrap_or("Unspecified");
+    format!(
+        r#"Analyze this job description for {title} at {company_str}.
+Job Description:
+{raw_text}
+
+Return ONLY valid JSON (no markdown fences):
+{{
+  "required_skills": ["Skill 1"],
+  "preferred_skills": ["Skill 2"],
+  "key_responsibilities": ["Responsibility 1"]
+}}"#
+    )
+}
+
+pub fn build_resume_comparison_prompt(
+    resume_text: &str,
+    jd_text: Option<&str>,
+    focus: Option<&str>,
+) -> String {
+    let jd_section = jd_text
+        .map(|jd| format!("Job Description:\n{jd}\n"))
+        .unwrap_or_else(|| "Job Description: General senior software engineering role\n".to_string());
+    let focus_section = focus
+        .map(|f| format!("Additional focus: {f}\n"))
+        .unwrap_or_default();
+
+    format!(
+        r#"You are an expert technical recruiter and interview coach for InterviewIQ.
+Compare the candidate resume against the job description and generate a comprehensive preparation report.
+Resume:
+{resume_text}
+{jd_section}{focus_section}
+Return ONLY valid JSON (no markdown fences):
+{{
+  "match_score": 0,
+  "resume_strengths": ["Strength 1"],
+  "missing_skills": ["Missing skill 1"],
+  "skill_gaps": ["Skill gap explanation"],
+  "experience_questions": ["Experience question 1"],
+  "project_questions": ["Project deep-dive question 1"],
+  "technical_questions": ["Technical question 1"],
+  "hr_questions": ["HR question 1"],
+  "preparation_roadmap": ["Step 1"]
+}}"#
+    )
+}
+
+pub fn build_analytics_recommendations_prompt(
+    skills_summary: &str,
+    coding_accuracy: f64,
+    mock_interview_score: f64,
+    learning_streak: u32,
+) -> String {
+    format!(
+        r#"You are a senior interview coach for InterviewIQ.
+Based strictly on the candidate's real performance metrics:
+Skills: {skills_summary}
+Coding accuracy: {coding_accuracy}%
+Mock interview average: {mock_interview_score}/100
+Learning streak: {learning_streak} days
+
+Return ONLY valid JSON (no markdown fences):
+{{
+  "recommended_activities": ["Actionable next activity 1", "Actionable next activity 2"],
+  "summary": "Concise coaching summary"
+}}"#
+    )
+}
