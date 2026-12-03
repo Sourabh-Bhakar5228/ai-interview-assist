@@ -104,6 +104,26 @@ pub async fn require_roles(
     Ok(next.run(request).await)
 }
 
+/// Optional authenticated user extractor (returns `None` when Authorization header is absent).
+#[derive(Debug, Clone)]
+pub struct OptionalAuthUser(pub Option<AuthUser>);
+
+impl FromRequestParts<AppState> for OptionalAuthUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if parts.headers.get(AUTHORIZATION).is_none() {
+            return Ok(Self(None));
+        }
+
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        Ok(Self(Some(user)))
+    }
+}
+
 /// Convenience extractor enforcing `UserRole::Admin`.
 #[derive(Debug, Clone)]
 pub struct RequireAdmin(pub AuthUser);

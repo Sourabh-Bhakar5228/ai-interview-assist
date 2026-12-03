@@ -182,6 +182,10 @@ fn test_settings(rate_limit: u64) -> Settings {
         jwt_refresh_expires_in_secs: 604800,
         auth_rate_limit_max_requests: rate_limit,
         auth_rate_limit_window_secs: 60,
+        webrtc_stun_urls: vec!["stun:stun.l.google.com:19302".to_string()],
+        webrtc_turn_url: None,
+        webrtc_turn_username: None,
+        webrtc_turn_credential: None,
     }
 }
 

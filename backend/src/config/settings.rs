@@ -19,6 +19,10 @@ pub struct Settings {
     pub jwt_refresh_expires_in_secs: u64,
     pub auth_rate_limit_max_requests: u64,
     pub auth_rate_limit_window_secs: u64,
+    pub webrtc_stun_urls: Vec<String>,
+    pub webrtc_turn_url: Option<String>,
+    pub webrtc_turn_username: Option<String>,
+    pub webrtc_turn_credential: Option<String>,
 }
 
 impl Settings {
@@ -63,6 +67,26 @@ impl Settings {
         let auth_rate_limit_window_secs =
             parse_u64_env("AUTH_RATE_LIMIT_WINDOW_SECS", "60")?;
 
+        let stun_raw = env_or_default("WEBRTC_STUN_URLS", "stun:stun.l.google.com:19302");
+        let webrtc_stun_urls = stun_raw
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        let webrtc_turn_url = env::var("WEBRTC_TURN_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let webrtc_turn_username = env::var("WEBRTC_TURN_USERNAME")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let webrtc_turn_credential = env::var("WEBRTC_TURN_CREDENTIAL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         Ok(Self {
             app_name,
             app_env,
@@ -79,6 +103,10 @@ impl Settings {
             jwt_refresh_expires_in_secs,
             auth_rate_limit_max_requests,
             auth_rate_limit_window_secs,
+            webrtc_stun_urls,
+            webrtc_turn_url,
+            webrtc_turn_username,
+            webrtc_turn_credential,
         })
     }
 

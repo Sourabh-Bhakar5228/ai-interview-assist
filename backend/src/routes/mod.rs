@@ -4,6 +4,7 @@ pub mod auth;
 pub mod coding;
 pub mod health;
 pub mod interviews;
+pub mod learning;
 pub mod questions;
 pub mod resumes;
 pub mod users;
@@ -17,11 +18,13 @@ pub fn create_router(state: AppState) -> Router<AppState> {
     let api_routes = Router::new()
         .merge(health::router())
         .nest("/auth", auth::router(state.clone()))
-        .nest("/users", users::router(state))
-        .nest("/questions", questions::router())
-        .nest("/answers", answers::router())
-        .nest("/coding", coding::router())
-        .nest("/interviews", interviews::router())
+        .nest("/users", users::router(state.clone()))
+        .nest("/questions", questions::router(state.clone()))
+        .nest("/answers", answers::router(state.clone()))
+        .nest("/learning", learning::router(state.clone()))
+        .nest("/coding", coding::router(state.clone()))
+        .nest("/mock-interview", interviews::router(state.clone()))
+        .nest("/interviews", interviews::router(state))
         .nest("/resumes", resumes::router())
         .nest("/analytics", analytics::router());
 

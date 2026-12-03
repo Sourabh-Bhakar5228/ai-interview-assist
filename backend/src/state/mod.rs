@@ -3,12 +3,26 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 
 use crate::{
+    ai::{
+        evaluators::{AnswerEvaluator, CodeReviewer},
+        gemini::{GeminiClient, LearningPlanGenerator, MockInterviewer, QuestionGenerator},
+    },
+    coding::{CodeSandbox, DockerSandbox},
     config::Settings,
     database::{mongodb::MongoDb, redis::RedisCache},
     errors::AppResult,
+    interview::websocket::SignalingHub,
     middleware::rate_limit::RateLimiter,
-    repositories::{MongoTokenRepository, MongoUserRepository, TokenRepository, UserRepository},
-    services::AuthService,
+    repositories::{
+        AnswerRepository, CodingRepository, InterviewRepository, LearningRepository,
+        MongoAnswerRepository, MongoCodingRepository, MongoInterviewRepository,
+        MongoLearningRepository, MongoQuestionRepository, MongoTokenRepository,
+        MongoUserRepository, QuestionRepository, TokenRepository, UserRepository,
+    },
+    services::{
+        AnswerService, AuthService, CodingService, InterviewService, LearningService,
+        QuestionService,
+    },
 };
 
 /// Centralized shared application state injected into Axum handlers.
@@ -19,12 +33,18 @@ pub struct AppState {
     pub redis: Option<RedisCache>,
     pub http_client: reqwest::Client,
     pub auth_service: Arc<AuthService>,
+    pub question_service: Arc<QuestionService>,
+    pub answer_service: Arc<AnswerService>,
+    pub learning_service: Arc<LearningService>,
+    pub coding_service: Arc<CodingService>,
+    pub interview_service: Arc<InterviewService>,
+    pub signaling_hub: SignalingHub,
     pub rate_limiter: Arc<RateLimiter>,
     pub started_at: DateTime<Utc>,
 }
 
 impl AppState {
-    /// Initialize all backend dependencies (MongoDB, Redis, HTTP client, AuthService) and build `AppState`.
+    /// Initialize all backend dependencies (MongoDB, Redis, HTTP client, Services) and build `AppState`.
     pub async fn init(settings: Settings) -> AppResult<Self> {
         let mongo = MongoDb::connect(
             &settings.mongodb_uri,
@@ -41,17 +61,71 @@ impl AppState {
         let token_repo = MongoTokenRepository::new(&mongo.db);
         token_repo.ensure_indexes().await?;
 
+        let question_repo = MongoQuestionRepository::new(&mongo.db);
+        question_repo.ensure_indexes().await?;
+
+        let answer_repo = MongoAnswerRepository::new(&mongo.db);
+        answer_repo.ensure_indexes().await?;
+
+        let learning_repo = MongoLearningRepository::new(&mongo.db);
+        learning_repo.ensure_indexes().await?;
+
+        let coding_repo = MongoCodingRepository::new(&mongo.db);
+        coding_repo.ensure_indexes_and_seed().await?;
+
+        let interview_repo = MongoInterviewRepository::new(&mongo.db);
+        interview_repo.ensure_indexes().await?;
+
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| crate::errors::AppError::Internal(format!("HTTP client error: {e}")))?;
 
         let settings_arc = Arc::new(settings);
+        let user_repo_arc: Arc<dyn UserRepository> = Arc::new(user_repo);
         let auth_service = Arc::new(AuthService::new(
-            Arc::new(user_repo),
+            Arc::clone(&user_repo_arc),
             Arc::new(token_repo),
             Arc::clone(&settings_arc),
         ));
+
+        let gemini = GeminiClient::new(
+            http_client.clone(),
+            settings_arc.gemini_api_key.clone(),
+            settings_arc.gemini_model.clone(),
+        );
+        let question_repo_arc: Arc<dyn QuestionRepository> = Arc::new(question_repo);
+        let answer_repo_arc: Arc<dyn AnswerRepository> = Arc::new(answer_repo);
+
+        let question_service = Arc::new(QuestionService::new(
+            Arc::clone(&question_repo_arc),
+            Arc::new(gemini.clone()),
+        ));
+        let answer_service = Arc::new(AnswerService::new(
+            Arc::clone(&answer_repo_arc),
+            Arc::clone(&question_repo_arc),
+            Arc::new(gemini.clone()),
+            Arc::clone(&settings_arc),
+        ));
+        let learning_service = Arc::new(LearningService::new(
+            Arc::new(learning_repo),
+            Arc::clone(&user_repo_arc),
+            Arc::clone(&answer_repo_arc),
+            question_repo_arc,
+            Arc::new(gemini.clone()),
+        ));
+        let coding_service = Arc::new(CodingService::new(
+            Arc::new(coding_repo),
+            Arc::new(DockerSandbox),
+            Arc::new(gemini.clone()),
+        ));
+        let interview_service = Arc::new(InterviewService::new(
+            Arc::new(interview_repo),
+            user_repo_arc,
+            answer_repo_arc,
+            Arc::new(gemini),
+        ));
+
         let rate_limiter = Arc::new(RateLimiter::new(Some(redis.clone())));
 
         Ok(Self {
@@ -60,23 +134,231 @@ impl AppState {
             redis: Some(redis),
             http_client,
             auth_service,
+            question_service,
+            answer_service,
+            learning_service,
+            coding_service,
+            interview_service,
+            signaling_hub: SignalingHub::default(),
             rate_limiter,
             started_at: Utc::now(),
         })
     }
 
-    /// Construct `AppState` with custom repository implementations (useful for unit/integration tests).
-    pub fn for_tests(
+    /// Construct `AppState` with custom mock interview dependencies (for interview tests).
+    pub fn for_tests_with_interviews(
         settings: Settings,
         users: Arc<dyn UserRepository>,
         tokens: Arc<dyn TokenRepository>,
+        answers: Arc<dyn AnswerRepository>,
+        interviews: Arc<dyn InterviewRepository>,
+        mock_interviewer: Arc<dyn MockInterviewer>,
+    ) -> Self {
+        let base = Self::for_tests(settings, Arc::clone(&users), tokens);
+        let interview_service = Arc::new(InterviewService::new(
+            interviews,
+            users,
+            answers,
+            mock_interviewer,
+        ));
+        Self {
+            interview_service,
+            ..base
+        }
+    }
+
+    /// Construct `AppState` with custom coding dependencies (for coding tests).
+    pub fn for_tests_with_coding(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        coding_repo: Arc<dyn CodingRepository>,
+        sandbox: Arc<dyn CodeSandbox>,
+        reviewer: Arc<dyn CodeReviewer>,
+    ) -> Self {
+        let base = Self::for_tests(settings, users, tokens);
+        let coding_service = Arc::new(CodingService::new(coding_repo, sandbox, reviewer));
+        Self {
+            coding_service,
+            ..base
+        }
+    }
+
+    /// Construct `AppState` with custom learning dependencies (for learning tests).
+    #[allow(clippy::too_many_arguments)]
+    pub fn for_tests_with_learning(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        questions: Arc<dyn QuestionRepository>,
+        generator: Arc<dyn QuestionGenerator>,
+        answers: Arc<dyn AnswerRepository>,
+        evaluator: Arc<dyn AnswerEvaluator>,
+        learning_repo: Arc<dyn LearningRepository>,
+        plan_generator: Arc<dyn LearningPlanGenerator>,
     ) -> Self {
         let settings_arc = Arc::new(settings);
         let auth_service = Arc::new(AuthService::new(
-            users,
+            Arc::clone(&users),
             tokens,
             Arc::clone(&settings_arc),
         ));
+        let question_service = Arc::new(QuestionService::new(
+            Arc::clone(&questions),
+            generator,
+        ));
+        let answer_service = Arc::new(AnswerService::new(
+            Arc::clone(&answers),
+            Arc::clone(&questions),
+            evaluator,
+            Arc::clone(&settings_arc),
+        ));
+        let learning_service = Arc::new(LearningService::new(
+            learning_repo,
+            users,
+            answers,
+            questions,
+            plan_generator,
+        ));
+
+        struct NoopCodingRepo;
+        #[async_trait::async_trait]
+        impl CodingRepository for NoopCodingRepo {
+            async fn list_problems(
+                &self,
+                _d: Option<crate::models::Difficulty>,
+                _t: Option<&str>,
+                _p: u64,
+                _l: u64,
+            ) -> AppResult<(Vec<crate::models::CodingProblem>, u64)> {
+                Ok((vec![], 0))
+            }
+            async fn find_problem_by_id(
+                &self,
+                _id: &str,
+            ) -> AppResult<Option<crate::models::CodingProblem>> {
+                Ok(None)
+            }
+            async fn create_submission(
+                &self,
+                s: crate::models::CodingSubmission,
+            ) -> AppResult<crate::models::CodingSubmission> {
+                Ok(s)
+            }
+            async fn list_submissions(
+                &self,
+                _u: &str,
+                _p: Option<&str>,
+                _pg: u64,
+                _l: u64,
+            ) -> AppResult<(Vec<crate::models::CodingSubmission>, u64)> {
+                Ok((vec![], 0))
+            }
+        }
+        struct NoopReviewer;
+        #[async_trait::async_trait]
+        impl CodeReviewer for NoopReviewer {
+            async fn review_code(
+                &self,
+                _l: &str,
+                _p: &str,
+                _c: &str,
+            ) -> AppResult<crate::models::CodeReviewFeedback> {
+                Err(crate::errors::AppError::Config(
+                    "CodeReviewer not configured".to_string(),
+                ))
+            }
+        }
+        let coding_service = Arc::new(CodingService::new(
+            Arc::new(NoopCodingRepo),
+            Arc::new(DockerSandbox),
+            Arc::new(NoopReviewer),
+        ));
+
+        struct NoopInterviewRepo;
+        #[async_trait::async_trait]
+        impl InterviewRepository for NoopInterviewRepo {
+            async fn create(
+                &self,
+                s: crate::models::MockInterviewSession,
+            ) -> AppResult<crate::models::MockInterviewSession> {
+                Ok(s)
+            }
+            async fn find_by_id(
+                &self,
+                _id: &str,
+            ) -> AppResult<Option<crate::models::MockInterviewSession>> {
+                Ok(None)
+            }
+            async fn update(
+                &self,
+                s: crate::models::MockInterviewSession,
+            ) -> AppResult<crate::models::MockInterviewSession> {
+                Ok(s)
+            }
+            async fn list_by_user(
+                &self,
+                _u: &str,
+                _p: u64,
+                _l: u64,
+            ) -> AppResult<(Vec<crate::models::MockInterviewSession>, u64)> {
+                Ok((vec![], 0))
+            }
+            async fn list_all_by_user(
+                &self,
+                _u: &str,
+            ) -> AppResult<Vec<crate::models::MockInterviewSession>> {
+                Ok(vec![])
+            }
+        }
+        struct NoopMockInterviewer;
+        #[async_trait::async_trait]
+        impl MockInterviewer for NoopMockInterviewer {
+            async fn generate_opening_question(
+                &self,
+                _t: &str,
+                _r: &str,
+                _e: &str,
+                _d: &str,
+                _c: Option<&str>,
+                _s: &[String],
+                _w: &[String],
+            ) -> AppResult<String> {
+                Err(crate::errors::AppError::Config(
+                    "MockInterviewer not configured".to_string(),
+                ))
+            }
+            async fn evaluate_turn(
+                &self,
+                _r: &str,
+                _d: &str,
+                _ts: &str,
+                _q: &str,
+                _a: &str,
+                _f: bool,
+            ) -> AppResult<(u8, String, Option<String>)> {
+                Err(crate::errors::AppError::Config(
+                    "MockInterviewer not configured".to_string(),
+                ))
+            }
+            async fn generate_final_report(
+                &self,
+                _r: &str,
+                _ts: &str,
+                _fs: u8,
+            ) -> AppResult<crate::models::InterviewReport> {
+                Err(crate::errors::AppError::Config(
+                    "MockInterviewer not configured".to_string(),
+                ))
+            }
+        }
+        let interview_service = Arc::new(InterviewService::new(
+            Arc::new(NoopInterviewRepo),
+            Arc::clone(&users),
+            Arc::clone(&answers),
+            Arc::new(NoopMockInterviewer),
+        ));
+
         let rate_limiter = Arc::new(RateLimiter::new(None));
 
         Self {
@@ -85,8 +367,257 @@ impl AppState {
             redis: None,
             http_client: reqwest::Client::new(),
             auth_service,
+            question_service,
+            answer_service,
+            learning_service,
+            coding_service,
+            interview_service,
+            signaling_hub: SignalingHub::default(),
             rate_limiter,
             started_at: Utc::now(),
         }
+    }
+
+    /// Construct `AppState` with custom answer evaluation dependencies (for answer tests).
+    pub fn for_tests_with_answers(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        questions: Arc<dyn QuestionRepository>,
+        generator: Arc<dyn QuestionGenerator>,
+        answers: Arc<dyn AnswerRepository>,
+        evaluator: Arc<dyn AnswerEvaluator>,
+    ) -> Self {
+        struct NoopLearningRepo;
+        #[async_trait::async_trait]
+        impl LearningRepository for NoopLearningRepo {
+            async fn find_plan_for_date(
+                &self,
+                _u: &str,
+                _d: &str,
+                _l: crate::models::LearningLevel,
+            ) -> AppResult<Option<crate::models::LearningPlan>> {
+                Ok(None)
+            }
+            async fn find_latest_plan_for_date(
+                &self,
+                _u: &str,
+                _d: &str,
+            ) -> AppResult<Option<crate::models::LearningPlan>> {
+                Ok(None)
+            }
+            async fn find_plan_by_id(
+                &self,
+                _id: &str,
+            ) -> AppResult<Option<crate::models::LearningPlan>> {
+                Ok(None)
+            }
+            async fn upsert_plan(
+                &self,
+                p: crate::models::LearningPlan,
+            ) -> AppResult<crate::models::LearningPlan> {
+                Ok(p)
+            }
+            async fn list_plans_since(
+                &self,
+                _u: &str,
+                _s: &str,
+            ) -> AppResult<Vec<crate::models::LearningPlan>> {
+                Ok(vec![])
+            }
+            async fn get_or_init_progress(
+                &self,
+                _u: &str,
+            ) -> AppResult<crate::models::LearningProgress> {
+                unimplemented!()
+            }
+            async fn save_progress(
+                &self,
+                p: crate::models::LearningProgress,
+            ) -> AppResult<crate::models::LearningProgress> {
+                Ok(p)
+            }
+        }
+
+        struct NoopPlanGenerator;
+        #[async_trait::async_trait]
+        impl LearningPlanGenerator for NoopPlanGenerator {
+            async fn generate_daily_plan(
+                &self,
+                _l: crate::models::LearningLevel,
+                _r: Option<&str>,
+                _s: &[String],
+                _w: &[String],
+                _f: Option<&str>,
+            ) -> AppResult<crate::ai::gemini::GeneratedLearningPlanPayload> {
+                Err(crate::errors::AppError::Config(
+                    "LearningPlanGenerator not configured".to_string(),
+                ))
+            }
+        }
+
+        Self::for_tests_with_learning(
+            settings,
+            users,
+            tokens,
+            questions,
+            generator,
+            answers,
+            evaluator,
+            Arc::new(NoopLearningRepo),
+            Arc::new(NoopPlanGenerator),
+        )
+    }
+
+    /// Construct `AppState` with custom repository/generator implementations (for tests).
+    pub fn for_tests_with_questions(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+        questions: Arc<dyn QuestionRepository>,
+        generator: Arc<dyn QuestionGenerator>,
+    ) -> Self {
+        struct NoopAnswerRepo;
+        #[async_trait::async_trait]
+        impl AnswerRepository for NoopAnswerRepo {
+            async fn create(
+                &self,
+                a: crate::models::AnswerEvaluation,
+            ) -> AppResult<crate::models::AnswerEvaluation> {
+                Ok(a)
+            }
+            async fn find_by_id(
+                &self,
+                _id: &str,
+            ) -> AppResult<Option<crate::models::AnswerEvaluation>> {
+                Ok(None)
+            }
+            async fn list_by_user(
+                &self,
+                _uid: &str,
+                _topic: Option<&str>,
+                _page: u64,
+                _limit: u64,
+            ) -> AppResult<(Vec<crate::models::AnswerEvaluation>, u64)> {
+                Ok((vec![], 0))
+            }
+            async fn list_all_by_user(
+                &self,
+                _uid: &str,
+            ) -> AppResult<Vec<crate::models::AnswerEvaluation>> {
+                Ok(vec![])
+            }
+        }
+
+        struct NoopEvaluator;
+        #[async_trait::async_trait]
+        impl AnswerEvaluator for NoopEvaluator {
+            async fn evaluate_answer(
+                &self,
+                _topic: &str,
+                _q: &str,
+                _a: &str,
+                _w: &[String],
+                _m: Option<&str>,
+            ) -> AppResult<crate::ai::evaluators::RawAnswerEvaluationPayload> {
+                Err(crate::errors::AppError::Config(
+                    "AnswerEvaluator not configured".to_string(),
+                ))
+            }
+        }
+
+        Self::for_tests_with_answers(
+            settings,
+            users,
+            tokens,
+            questions,
+            generator,
+            Arc::new(NoopAnswerRepo),
+            Arc::new(NoopEvaluator),
+        )
+    }
+
+    /// Construct `AppState` with custom auth repositories (for auth tests).
+    pub fn for_tests(
+        settings: Settings,
+        users: Arc<dyn UserRepository>,
+        tokens: Arc<dyn TokenRepository>,
+    ) -> Self {
+        struct NoopGenerator;
+        #[async_trait::async_trait]
+        impl QuestionGenerator for NoopGenerator {
+            async fn generate_question(
+                &self,
+                _topic: &str,
+                _subtopic: &str,
+                _difficulty: crate::models::Difficulty,
+                _focus: Option<&str>,
+            ) -> AppResult<crate::ai::gemini::GeneratedQuestionPayload> {
+                Err(crate::errors::AppError::Config(
+                    "QuestionGenerator not configured in auth test".to_string(),
+                ))
+            }
+        }
+
+        struct NoopQuestionRepo;
+        #[async_trait::async_trait]
+        impl QuestionRepository for NoopQuestionRepo {
+            async fn create(&self, q: crate::models::Question) -> AppResult<crate::models::Question> {
+                Ok(q)
+            }
+            async fn find_by_id(&self, _id: &str) -> AppResult<Option<crate::models::Question>> {
+                Ok(None)
+            }
+            async fn list(
+                &self,
+                _filter: crate::repositories::QuestionFilter,
+                _page: u64,
+                _limit: u64,
+            ) -> AppResult<(Vec<crate::models::Question>, u64)> {
+                Ok((vec![], 0))
+            }
+            async fn toggle_bookmark(
+                &self,
+                _uid: &str,
+                _qid: &str,
+            ) -> AppResult<crate::models::UserQuestionProgress> {
+                unimplemented!()
+            }
+            async fn toggle_completed(
+                &self,
+                _uid: &str,
+                _qid: &str,
+            ) -> AppResult<crate::models::UserQuestionProgress> {
+                unimplemented!()
+            }
+            async fn get_user_progress_map(
+                &self,
+                _uid: &str,
+                _qids: &[String],
+            ) -> AppResult<std::collections::HashMap<String, crate::models::UserQuestionProgress>>
+            {
+                Ok(Default::default())
+            }
+            async fn get_all_user_progress(
+                &self,
+                _uid: &str,
+            ) -> AppResult<Vec<crate::models::UserQuestionProgress>> {
+                Ok(vec![])
+            }
+            async fn list_all_visible(
+                &self,
+                _uid: Option<&str>,
+            ) -> AppResult<Vec<crate::models::Question>> {
+                Ok(vec![])
+            }
+        }
+
+        Self::for_tests_with_questions(
+            settings,
+            users,
+            tokens,
+            Arc::new(NoopQuestionRepo),
+            Arc::new(NoopGenerator),
+        )
     }
 }
