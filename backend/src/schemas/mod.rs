@@ -1,1 +1,2 @@
-//! Request and response DTOs (Serde schemas).
+pub mod auth;
+pub mod user;

@@ -52,7 +52,25 @@ pub async fn health_check(State(state): State<AppState>) -> Json<HealthResponse>
 
 /// Readiness probe checking MongoDB and Redis connectivity (`GET /health/ready` or `GET /api/v1/health/ready`).
 pub async fn readiness_check(State(state): State<AppState>) -> impl IntoResponse {
-    let (mongo_res, redis_res) = tokio::join!(state.mongo.ping(), state.redis.ping());
+    let mongo_fut = async {
+        match &state.mongo {
+            Some(mongo) => mongo.ping().await,
+            None => Err(crate::errors::AppError::Database(
+                "MongoDB not initialized".to_string(),
+            )),
+        }
+    };
+
+    let redis_fut = async {
+        match &state.redis {
+            Some(redis) => redis.ping().await,
+            None => Err(crate::errors::AppError::Cache(
+                "Redis not initialized".to_string(),
+            )),
+        }
+    };
+
+    let (mongo_res, redis_res) = tokio::join!(mongo_fut, redis_fut);
 
     let mongodb = match mongo_res {
         Ok(()) => DependencyStatus {

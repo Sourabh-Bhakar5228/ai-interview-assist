@@ -13,11 +13,11 @@ use axum::Router;
 use crate::state::AppState;
 
 /// Assemble the top-level application router.
-pub fn create_router() -> Router<AppState> {
-    let api_v1 = Router::new()
+pub fn create_router(state: AppState) -> Router<AppState> {
+    let api_routes = Router::new()
         .merge(health::router())
-        .nest("/auth", auth::router())
-        .nest("/users", users::router())
+        .nest("/auth", auth::router(state.clone()))
+        .nest("/users", users::router(state))
         .nest("/questions", questions::router())
         .nest("/answers", answers::router())
         .nest("/coding", coding::router())
@@ -27,5 +27,6 @@ pub fn create_router() -> Router<AppState> {
 
     Router::new()
         .merge(health::router())
-        .nest("/api/v1", api_v1)
+        .nest("/api", api_routes.clone())
+        .nest("/api/v1", api_routes)
 }

@@ -15,7 +15,10 @@ pub struct Settings {
     pub gemini_api_key: String,
     pub gemini_model: String,
     pub jwt_secret: String,
-    pub jwt_expires_in_secs: u64,
+    pub jwt_access_expires_in_secs: u64,
+    pub jwt_refresh_expires_in_secs: u64,
+    pub auth_rate_limit_max_requests: u64,
+    pub auth_rate_limit_window_secs: u64,
 }
 
 impl Settings {
@@ -51,10 +54,14 @@ impl Settings {
         let gemini_model = env_or_default("GEMINI_MODEL", "gemini-2.0-flash");
 
         let jwt_secret = env_or_default("JWT_SECRET", "dev_only_secret_replace_in_production");
-        let jwt_expires_raw = env_or_default("JWT_EXPIRES_IN_SECS", "86400");
-        let jwt_expires_in_secs = jwt_expires_raw.parse::<u64>().map_err(|e| {
-            AppError::Config(format!("Invalid JWT_EXPIRES_IN_SECS '{jwt_expires_raw}': {e}"))
-        })?;
+        let jwt_access_expires_in_secs =
+            parse_u64_env("JWT_ACCESS_EXPIRES_IN_SECS", "900")?;
+        let jwt_refresh_expires_in_secs =
+            parse_u64_env("JWT_REFRESH_EXPIRES_IN_SECS", "604800")?;
+        let auth_rate_limit_max_requests =
+            parse_u64_env("AUTH_RATE_LIMIT_MAX_REQUESTS", "10")?;
+        let auth_rate_limit_window_secs =
+            parse_u64_env("AUTH_RATE_LIMIT_WINDOW_SECS", "60")?;
 
         Ok(Self {
             app_name,
@@ -68,13 +75,26 @@ impl Settings {
             gemini_api_key,
             gemini_model,
             jwt_secret,
-            jwt_expires_in_secs,
+            jwt_access_expires_in_secs,
+            jwt_refresh_expires_in_secs,
+            auth_rate_limit_max_requests,
+            auth_rate_limit_window_secs,
         })
+    }
+
+    pub fn is_production(&self) -> bool {
+        self.app_env.eq_ignore_ascii_case("production")
     }
 
     pub fn bind_address(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }
+}
+
+fn parse_u64_env(key: &str, default: &str) -> Result<u64, AppError> {
+    let raw = env_or_default(key, default);
+    raw.parse::<u64>()
+        .map_err(|e| AppError::Config(format!("Invalid {key} '{raw}': {e}")))
 }
 
 fn env_or_default(key: &str, default: &str) -> String {

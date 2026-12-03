@@ -1,12 +1,18 @@
-use axum::{routing::get, Json, Router};
-use serde_json::{json, Value};
+use axum::{
+    middleware,
+    routing::{get, patch},
+    Router,
+};
 
-use crate::state::AppState;
+use crate::{
+    handlers::users,
+    middleware::auth::require_auth,
+    state::AppState,
+};
 
-pub fn router() -> Router<AppState> {
-    Router::new().route("/status", get(module_status))
-}
-
-async fn module_status() -> Json<Value> {
-    Json(json!({ "module": "users", "status": "initialized" }))
+pub fn router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/profile", patch(users::update_profile))
+        .route("/admin/ping", get(users::admin_ping))
+        .route_layer(middleware::from_fn_with_state(state, require_auth))
 }

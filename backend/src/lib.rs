@@ -24,7 +24,7 @@ use crate::{middleware::cors::build_cors_layer, state::AppState};
 pub fn build_app(state: AppState) -> Router {
     let cors = build_cors_layer(&state.settings);
 
-    routes::create_router()
+    routes::create_router(state.clone())
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
