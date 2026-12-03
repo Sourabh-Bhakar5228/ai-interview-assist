@@ -69,13 +69,14 @@ pub struct CodingProblemResponse {
 
 impl From<CodingProblem> for CodingProblemResponse {
     fn from(p: CodingProblem) -> Self {
+        let id = p.id_hex().unwrap_or_default();
         let sample_test_cases = p
             .test_cases
             .into_iter()
             .filter(|tc| tc.is_sample)
             .collect();
         Self {
-            id: p.id_hex().unwrap_or_default(),
+            id,
             title: p.title,
             slug: p.slug,
             difficulty: p.difficulty,

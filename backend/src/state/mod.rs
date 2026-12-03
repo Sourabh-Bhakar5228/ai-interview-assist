@@ -310,8 +310,8 @@ impl AppState {
         ));
         let learning_service = Arc::new(LearningService::new(
             learning_repo,
-            users,
-            answers,
+            Arc::clone(&users),
+            Arc::clone(&answers),
             questions,
             plan_generator,
         ));

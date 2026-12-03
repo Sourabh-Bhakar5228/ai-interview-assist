@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ai::prompts::{
-        build_analytics_recommendations_prompt, build_answer_evaluation_prompt,
-        build_jd_parse_prompt, build_learning_plan_prompt, build_mock_interview_opening_prompt,
+        build_analytics_recommendations_prompt, build_jd_parse_prompt,
+        build_learning_plan_prompt, build_mock_interview_opening_prompt,
         build_mock_interview_report_prompt, build_mock_interview_turn_prompt,
-        build_resume_comparison_prompt, build_resume_parse_prompt,
+        build_question_generation_prompt, build_resume_comparison_prompt,
+        build_resume_parse_prompt,
     },
     errors::{AppError, AppResult},
     models::{Difficulty, InterviewReport, LearningLevel, ParsedProject, StudyTaskType},

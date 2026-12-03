@@ -1,8 +1,4 @@
-use axum::{
-    middleware,
-    routing::{get, patch},
-    Router,
-};
+use axum::{middleware, routing::get, Router};
 
 use crate::{
     handlers::users,

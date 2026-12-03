@@ -22,9 +22,7 @@ fn build_refresh_cookie(token: String, max_age_secs: i64, is_prod: bool) -> Cook
         .secure(is_prod)
         .same_site(SameSite::Lax)
         .path("/api/auth")
-        .max_age(axum_extra::extract::cookie::time::Duration::seconds(
-            max_age_secs,
-        ))
+        .max_age(time::Duration::seconds(max_age_secs))
         .build()
 }
 
@@ -34,7 +32,7 @@ fn clear_refresh_cookie(is_prod: bool) -> Cookie<'static> {
         .secure(is_prod)
         .same_site(SameSite::Lax)
         .path("/api/auth")
-        .max_age(axum_extra::extract::cookie::time::Duration::ZERO)
+        .max_age(time::Duration::ZERO)
         .build()
 }
 

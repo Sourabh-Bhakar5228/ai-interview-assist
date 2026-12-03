@@ -73,10 +73,11 @@ impl AnswerService {
                 }
             }
 
+            let resolved_qid = q.id_hex().unwrap_or_else(|| qid.clone());
             (
                 req.topic.unwrap_or(q.topic),
                 req.question_text.unwrap_or(q.question),
-                Some(q.id_hex().unwrap_or_else(|| qid.clone())),
+                Some(resolved_qid),
             )
         } else {
             let topic = req
