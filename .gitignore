@@ -1,0 +1,28 @@
+# Root
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env.local
+
+# Rust / Cargo
+backend/target/
+backend/Cargo.lock
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+frontend/build/
+npm-debug.log*
+
+# Docker volumes
+data/
